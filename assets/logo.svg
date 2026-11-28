@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="IRPcast">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f46e5"/>
+      <stop offset="1" stop-color="#06b6d4"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="url(#bg)"/>
+  <!-- camera lens -->
+  <circle cx="612" cy="412" r="176" fill="none" stroke="#fff" stroke-width="44"/>
+  <circle cx="612" cy="412" r="72" fill="#fff"/>
+  <!-- cast waves -->
+  <g fill="none" stroke="#fff" stroke-width="44" stroke-linecap="round">
+    <path d="M236 640 A128 128 0 0 1 364 768"/>
+    <path d="M236 540 A228 228 0 0 1 464 768" opacity=".85"/>
+    <path d="M236 440 A328 328 0 0 1 564 768" opacity=".65"/>
+  </g>
+  <circle cx="236" cy="768" r="40" fill="#fff"/>
+</svg>

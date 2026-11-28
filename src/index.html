@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IRPcast</title>
+  <link rel="icon" type="image/svg+xml" href="logo.svg" />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="module" src="main.js" defer></script>
+</head>
+<body>
+  <div id="backdrop" aria-hidden="true"><img id="bgImg" alt="" /></div>
+  <main>
+    <header>
+      <div class="brand">
+        <img src="logo.svg" alt="" class="logo" />
+        <div>
+          <h1>IRP<span>cast</span></h1>
+          <p class="tag">Beam anything to your Chromecast</p>
+        </div>
+      </div>
+      <button id="openSettings" class="ghost" type="button" aria-label="Settings">⚙ Settings</button>
+    </header>
+
+    <div class="layout">
+      <div id="stage" class="preview" title="Double-click for full screen">
+        <img id="preview" alt="" hidden />
+        <span id="previewHint">Live preview appears while casting</span>
+        <button id="fs" class="fs-btn" type="button" aria-label="Full screen" title="Full screen (F)">⛶</button>
+      </div>
+
+      <div class="controls">
+        <section>
+          <label>Chromecast
+            <div class="row">
+              <select id="device"></select>
+              <button id="scan" class="ghost">Scan</button>
+            </div>
+          </label>
+
+          <div class="tabs" role="tablist" aria-label="Source">
+            <button type="button" class="tab active" data-kind="camera">Camera</button>
+            <button type="button" class="tab" data-kind="desktop">Desktop</button>
+            <button type="button" class="tab" data-kind="window">Window</button>
+            <button type="button" class="tab" data-kind="stream">Stream</button>
+          </div>
+
+          <div class="pane" data-pane="camera">
+            <label>Camera <select id="camera"></select></label>
+          </div>
+          <div class="pane" data-pane="desktop" hidden>
+            <p class="note">Casts your whole desktop (all monitors as one area, scaled to fit).</p>
+          </div>
+          <div class="pane" data-pane="window" hidden>
+            <label>Window
+              <div class="row">
+                <select id="window"></select>
+                <button id="refreshWindows" class="ghost" type="button">Refresh</button>
+              </div>
+            </label>
+            <p class="note">Keep the window visible and not minimized while casting.</p>
+          </div>
+          <div class="pane" data-pane="stream" hidden>
+            <label>Stream URL
+              <input id="streamUrl" type="text" spellcheck="false" placeholder="rtsp://raspberrypi.local:8554/cam" />
+            </label>
+            <p class="note">RTSP, HTTP, RTMP, SRT, or raw H.264 over <code>tcp://pi:8888</code>. On a Raspberry Pi:
+              <code>rpicam-vid -t 0 --inline --listen -o tcp://0.0.0.0:8888</code></p>
+          </div>
+
+          <label id="micRow">Microphone / audio input <select id="mic"></select></label>
+
+          <div class="grid">
+            <label>Resolution
+              <select id="res">
+                <option value="1280x720" selected>720p</option>
+                <option value="1920x1080">1080p</option>
+                <option value="640x480">480p</option>
+              </select>
+            </label>
+            <label>FPS
+              <select id="fps"><option>30</option><option>25</option><option>15</option></select>
+            </label>
+            <label>Bitrate
+              <select id="bitrate">
+                <option value="2000">2 Mbps</option>
+                <option value="4000" selected>4 Mbps</option>
+                <option value="8000">8 Mbps</option>
+              </select>
+            </label>
+          </div>
+        </section>
+
+        <button id="toggle" class="primary">Start casting</button>
+        <p id="status" class="status">Idle</p>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="settings">
+    <form method="dialog">
+      <div class="dlg-head">
+        <h2>Settings</h2>
+        <button class="ghost" value="close" aria-label="Close">✕</button>
+      </div>
+
+      <fieldset>
+        <legend>Chromecast</legend>
+        <p class="note" id="deviceInfo">No device selected.</p>
+        <label>Volume <span id="volLabel" class="val"></span>
+          <input id="volume" data-live type="range" min="0" max="100" value="50" />
+        </label>
+        <label class="check"><input id="muted" data-live type="checkbox" /> Mute TV</label>
+        <label class="check"><input id="restorePrev" type="checkbox" /> Relaunch previous TV app when stopping</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Video &amp; latency</legend>
+        <label>Encoder
+          <select id="encoder"></select>
+        </label>
+        <label>x264 speed preset (software encoder)
+          <select id="preset">
+            <option>ultrafast</option><option>superfast</option><option>veryfast</option><option>faster</option>
+          </select>
+        </label>
+        <label>Keyframe interval
+          <select id="gop"><option value="0.5">0.5 s (faster start)</option><option value="1" selected>1 s</option><option value="2">2 s (less data)</option></select>
+        </label>
+        <label class="check"><input id="passthrough" type="checkbox" /> Stream source: pass H.264 through without re-encoding (lowest latency)</label>
+        <label class="check"><input id="lowLatencyInput" type="checkbox" /> Stream source: minimal input buffering</label>
+        <label class="check"><input id="mirror" type="checkbox" /> Mirror horizontally</label>
+        <label class="check"><input id="drawMouse" type="checkbox" /> Show mouse cursor (desktop / window)</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Audio</legend>
+        <label>Audio bitrate
+          <select id="audioKbps"><option value="96">96 kbps</option><option value="128" selected>128 kbps</option><option value="192">192 kbps</option><option value="256">256 kbps</option></select>
+        </label>
+        <label>Input gain <span id="gainLabel" class="val"></span>
+          <input id="micGain" type="range" min="0" max="300" value="100" />
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>App</legend>
+        <label class="check"><input id="previewOn" type="checkbox" /> Show live preview in the app</label>
+        <label>Live camera background
+          <select id="bgMode" data-live>
+            <option value="ambient">Ambient (soft blur)</option>
+            <option value="clear">Clear (sharp)</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+        <p class="note">Changes apply the next time you start casting. Volume applies immediately.</p>
+        <button id="resetSettings" class="ghost" type="button">Reset to defaults</button>
+      </fieldset>
+    </form>
+  </dialog>
+</body>
+</html>
