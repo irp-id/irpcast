@@ -5,6 +5,7 @@ import { store } from "./storage.js";
 
 export const DEFAULTS = {
   encoder: "libx264", preset: "ultrafast", gop: "1", passthrough: false, lowLatencyInput: true,
+  steadyBitrate: true,
   mirror: false, drawMouse: true, audioKbps: "128", micGain: 100, previewOn: true,
   bgMode: "ambient", restorePrev: true,
 };

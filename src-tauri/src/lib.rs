@@ -45,6 +45,8 @@ pub struct Opts {
     pub restore_prev: bool,
     pub passthrough: bool,
     pub low_latency_input: bool,
+    /// Pad desktop/window casts to a constant bitrate so static screens don't stall the TV.
+    pub steady_bitrate: bool,
 }
 
 impl Default for Opts {
@@ -61,6 +63,7 @@ impl Default for Opts {
             restore_prev: true,
             passthrough: false,
             low_latency_input: true,
+            steady_bitrate: true,
         }
     }
 }

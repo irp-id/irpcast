@@ -60,14 +60,21 @@ fn encoder_args(req: &CastRequest, has_audio: bool) -> Vec<String> {
                 "-rc",
                 "cbr",
             ])),
-            _ => a.extend(s(&[
-                "-c:v",
-                "libx264",
-                "-preset",
-                &o.preset,
-                "-tune",
-                "zerolatency",
-            ])),
+            _ => {
+                a.extend(s(&[
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    &o.preset,
+                    "-tune",
+                    "zerolatency",
+                ]));
+                if o.steady_bitrate && matches!(req.source_kind.as_str(), "desktop" | "window") {
+                    // A mostly static screen compresses to a few KB/s and the Chromecast
+                    // never finishes buffering ("loading" forever). Pad to the target bitrate.
+                    a.extend(s(&["-x264-params", "nal-hrd=cbr:filler=1"]));
+                }
+            }
         }
         let gop = ((req.fps.max(1) as f32) * o.gop_seconds.clamp(0.25, 5.0))
             .round()
@@ -306,6 +313,22 @@ mod tests {
         assert!(has_pair(&a, "-b:v", "4000k"));
         assert!(a.contains(&"-an".to_string()));
         assert_eq!(a.last().map(String::as_str), Some("pipe:1"));
+    }
+
+    #[test]
+    fn screens_get_a_steady_bitrate_but_cameras_do_not() {
+        for kind in ["window", "desktop"] {
+            let a = encoder_args(&req(kind), false);
+            assert!(
+                has_pair(&a, "-x264-params", "nal-hrd=cbr:filler=1"),
+                "{kind}"
+            );
+        }
+        assert!(!encoder_args(&req("camera"), false).contains(&"-x264-params".to_string()));
+
+        let mut off = req("window");
+        off.opts.steady_bitrate = false;
+        assert!(!encoder_args(&off, false).contains(&"-x264-params".to_string()));
     }
 
     #[test]

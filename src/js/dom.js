@@ -3,7 +3,7 @@
 const IDS = [
   "device", "scan", "camera", "window", "refreshWindows", "streamUrl", "mic", "micRow",
   "res", "fps", "bitrate", "toggle", "preview", "previewHint", "status", "stage", "fs",
-  "openSettings", "settings", "encoder", "preset", "gop", "passthrough", "lowLatencyInput",
+  "openSettings", "settings", "encoder", "preset", "gop", "passthrough", "lowLatencyInput", "steadyBitrate",
   "mirror", "drawMouse", "audioKbps", "micGain", "previewOn", "bgMode", "bgImg", "restorePrev",
   "volume", "muted", "volLabel", "gainLabel", "deviceInfo", "resetSettings",
 ];

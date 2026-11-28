@@ -39,6 +39,7 @@ function buildRequest(target) {
       restorePrev: settings.restorePrev,
       passthrough: settings.passthrough,
       lowLatencyInput: settings.lowLatencyInput,
+      steadyBitrate: settings.steadyBitrate,
     },
   };
 }
