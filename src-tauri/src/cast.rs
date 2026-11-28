@@ -20,13 +20,8 @@ pub struct Session {
     stop_flag: Arc<AtomicBool>,
     ip: String,
     port: u16,
-    /// App that was running on the Chromecast before we took over (relaunched on stop).
-    prev_app: Option<String>,
-    restore_prev: bool,
 }
 
-const DEFAULT_RECEIVER_ID: &str = "CC1AD845";
-const BACKDROP_ID: &str = "E8C28D3C";
 /// Transport id of the Chromecast platform receiver (volume, app launch/stop).
 const PLATFORM_RECEIVER: &str = "receiver-0";
 /// Port the Chromecast listens on for CASTV2, used to pick the right local network interface.
@@ -67,18 +62,8 @@ fn local_ip_for(target: &str) -> Result<String> {
 
 /// Connect, launch the receiver and load the stream. Runs on the session thread
 /// because `CastDevice` is not `Send`.
-fn connect_and_load<'a>(
-    req: &CastRequest,
-    url: String,
-) -> Result<(CastDevice<'a>, Option<String>)> {
+fn connect_and_load<'a>(req: &CastRequest, url: String) -> Result<CastDevice<'a>> {
     let device = open_receiver(&req.device_ip, req.device_port)?;
-    // Remember what was running so we can bring it back when casting stops.
-    let prev_app = device.receiver.get_status().ok().and_then(|s| {
-        s.applications
-            .into_iter()
-            .map(|a| a.app_id)
-            .find(|id| id != DEFAULT_RECEIVER_ID && id != BACKDROP_ID)
-    });
     let app = device
         .receiver
         .launch_app(&CastDeviceApp::DefaultMediaReceiver)?;
@@ -94,7 +79,7 @@ fn connect_and_load<'a>(
             duration: None,
         },
     )?;
-    Ok((device, prev_app))
+    Ok(device)
 }
 
 impl Session {
@@ -110,13 +95,13 @@ impl Session {
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let flag = stop_flag.clone();
-        let (tx, rx) = mpsc::channel::<Result<Option<String>>>();
+        let (tx, rx) = mpsc::channel::<Result<()>>();
         let req2 = req.clone();
 
         thread::spawn(move || {
             let device = match connect_and_load(&req2, url) {
-                Ok((d, prev)) => {
-                    let _ = tx.send(Ok(prev));
+                Ok(d) => {
+                    let _ = tx.send(Ok(()));
                     d
                 }
                 Err(e) => {
@@ -143,13 +128,11 @@ impl Session {
         });
 
         match rx.recv_timeout(CONNECT_TIMEOUT) {
-            Ok(Ok(prev_app)) => Ok(Session {
+            Ok(Ok(())) => Ok(Session {
                 server,
                 stop_flag,
                 ip: req.device_ip,
                 port: req.device_port,
-                prev_app,
-                restore_prev: req.opts.restore_prev,
             }),
             Ok(Err(e)) => {
                 server.stop();
@@ -163,19 +146,16 @@ impl Session {
         }
     }
 
+    /// End the cast: stop ffmpeg and close the receiver app on the TV.
     pub fn stop(self) {
         self.stop_flag.store(true, Ordering::Relaxed);
         self.server.stop();
         // Stop the receiver app over a fresh connection so we don't wait on the blocked reader.
-        if let Ok(dev) = open_receiver(&self.ip, self.port) {
-            if let Ok(status) = dev.receiver.get_status() {
-                for app in status.applications {
-                    let _ = dev.receiver.stop_app(app.session_id.as_str());
-                }
-            }
-            // Bring back whatever was on the TV before we started (best effort).
-            if let (true, Some(id)) = (self.restore_prev, &self.prev_app) {
-                let _ = dev.receiver.launch_app(&CastDeviceApp::Custom(id.clone()));
+        if let Ok(dev) = open_receiver(&self.ip, self.port)
+            && let Ok(status) = dev.receiver.get_status()
+        {
+            for app in status.applications {
+                let _ = dev.receiver.stop_app(app.session_id.as_str());
             }
         }
     }

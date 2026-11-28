@@ -2,7 +2,7 @@
 
 use crate::camera::{ffmpeg_cmd, input_args, s};
 use crate::{CastRequest, Error, Result};
-use std::io::Read;
+use std::io::{self, Read, Write};
 use std::net::TcpListener;
 use std::process::{Child, Stdio};
 use std::sync::{
@@ -10,7 +10,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::thread;
-use tiny_http::{Header, Response, Server, StatusCode};
+use tiny_http::{Header, Method, Response, Server, StatusCode};
 
 pub type PreviewFn = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
@@ -178,6 +178,14 @@ fn serve(
     kids: Arc<Mutex<Vec<Child>>>,
     preview: PreviewFn,
 ) {
+    // Probes (HEAD) get headers only: starting a capture for them would grab the camera
+    // or screen a second time.
+    if *request.method() == Method::Head {
+        let _ = request.respond(
+            Response::empty(StatusCode(200)).with_header(header("Content-Type", "video/mp4")),
+        );
+        return;
+    }
     let mic = req.microphone.as_deref().filter(|m| !m.is_empty());
     let has_audio = req.source_kind == "stream" || mic.is_some();
     let mut cmd = ffmpeg_cmd();
@@ -216,14 +224,8 @@ fn serve(
     let pid = child.id();
     lock(&kids).push(child);
 
-    // Unknown length -> chunked transfer encoding (live stream).
-    let headers = vec![
-        header("Content-Type", "video/mp4"),
-        header("Access-Control-Allow-Origin", "*"),
-        header("Cache-Control", "no-cache, no-store"),
-    ];
-    let resp = Response::new(StatusCode(200), headers, stdout, None, None);
-    let _ = request.respond(resp); // returns when client disconnects or ffmpeg exits
+    // Returns when the client disconnects or ffmpeg exits.
+    let _ = stream_live(request.into_writer(), stdout);
 
     let mut list = lock(&kids);
     if let Some(pos) = list.iter().position(|c| c.id() == pid) {
@@ -231,6 +233,42 @@ fn serve(
         let _ = c.kill();
         let _ = c.wait();
     }
+}
+
+const LIVE_RESPONSE_HEAD: &[u8] = b"HTTP/1.1 200 OK\r\n\
+Content-Type: video/mp4\r\n\
+Access-Control-Allow-Origin: *\r\n\
+Cache-Control: no-cache, no-store\r\n\
+Transfer-Encoding: chunked\r\n\
+Connection: close\r\n\r\n";
+
+/// Encode one HTTP/1.1 chunk: hex length, CRLF, data, CRLF.
+fn encode_chunk(data: &[u8]) -> Vec<u8> {
+    let mut chunk = format!("{:x}\r\n", data.len()).into_bytes();
+    chunk.extend_from_slice(data);
+    chunk.extend_from_slice(b"\r\n");
+    chunk
+}
+
+/// Send `source` to the client as a live chunked response, flushing after every read.
+///
+/// tiny_http's own body writer buffers (1 KB socket buffer plus an 8 KB chunk buffer) and
+/// never flushes mid-stream, which holds back low-bitrate video for seconds. Writing the
+/// response ourselves keeps latency to one read.
+fn stream_live(mut out: impl Write, mut source: impl Read) -> io::Result<()> {
+    out.write_all(LIVE_RESPONSE_HEAD)?;
+    out.flush()?;
+    let mut buf = [0u8; 32 * 1024];
+    loop {
+        let n = source.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&encode_chunk(&buf[..n]))?;
+        out.flush()?;
+    }
+    out.write_all(b"0\r\n\r\n")?;
+    out.flush()
 }
 
 fn header(name: &str, value: &str) -> Header {
@@ -329,6 +367,59 @@ mod tests {
         let mut off = req("window");
         off.opts.steady_bitrate = false;
         assert!(!encoder_args(&off, false).contains(&"-x264-params".to_string()));
+    }
+
+    /// A sink that records everything written and how often it was flushed.
+    #[derive(Default)]
+    struct FlushCounter {
+        data: Vec<u8>,
+        flushes: usize,
+    }
+
+    impl Write for FlushCounter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.data.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.flushes += 1;
+            Ok(())
+        }
+    }
+
+    /// A source that returns one prepared piece per read, like a slow pipe.
+    struct Pieces(std::collections::VecDeque<Vec<u8>>);
+
+    impl Read for Pieces {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0.pop_front() {
+                Some(piece) => {
+                    buf[..piece.len()].copy_from_slice(&piece);
+                    Ok(piece.len())
+                }
+                None => Ok(0),
+            }
+        }
+    }
+
+    #[test]
+    fn chunks_are_framed_with_hex_length() {
+        assert_eq!(encode_chunk(b"hello"), b"5\r\nhello\r\n");
+        assert!(encode_chunk(&[0u8; 255]).starts_with(b"ff\r\n"));
+    }
+
+    #[test]
+    fn live_stream_flushes_every_piece() {
+        let source = Pieces([b"abc".to_vec(), b"defgh".to_vec()].into());
+        let mut sink = FlushCounter::default();
+        stream_live(&mut sink, source).unwrap();
+
+        let text = String::from_utf8_lossy(&sink.data).to_string();
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(text.contains("Transfer-Encoding: chunked"));
+        assert!(text.ends_with("3\r\nabc\r\n5\r\ndefgh\r\n0\r\n\r\n"));
+        // headers + one flush per piece + the terminating chunk
+        assert_eq!(sink.flushes, 4);
     }
 
     #[test]

@@ -27,7 +27,7 @@ Built with [Tauri](https://tauri.app) (Rust backend + small HTML/JS UI), [ffmpeg
 - Sources: camera, desktop, window (Windows), network stream (RTSP, HTTP, RTMP, SRT, raw H.264)
 - Live in-app preview, optional full-window camera background, and full screen mode
 - Low-latency H.264/AAC encoding, with optional GPU encoders (NVENC, Quick Sync, AMF) and H.264 passthrough for streams
-- TV volume and mute, and relaunching the previous TV app when you stop
+- TV volume and mute, and the cast stops automatically when you close the app
 - Remembers your last device and settings
 - Resizable, responsive window
 
@@ -125,7 +125,6 @@ Open **⚙ Settings**. Most options lock while casting; volume and mute stay liv
 
 **Chromecast**
 - *Volume / Mute TV*: applied immediately to the selected Chromecast.
-- *Relaunch previous TV app when stopping*: best effort. Opens the app's home screen, not the exact video.
 
 **Video and latency**
 - *Encoder*: Software (x264) always works. GPU encoders (NVIDIA NVENC, Intel Quick Sync, AMD AMF) appear only if your machine really supports them, and lower CPU use.
@@ -192,7 +191,7 @@ Chromecast with Google TV, Nest Hub and other Cast devices that play the Default
 2. A small local HTTP server starts ffmpeg on demand and serves **live fragmented MP4** (H.264 + AAC).
 3. The Chromecast **Default Media Receiver** is launched over CASTV2 (TLS) and told to load that URL as a live stream.
 4. The same ffmpeg process also writes a small MJPEG feed that is shown in the app, so the camera or screen is opened only once.
-5. Stopping ends ffmpeg, closes the receiver app and (optionally) relaunches the previous TV app.
+5. Stopping (or closing the app) ends ffmpeg and closes the receiver app on the TV.
 
 ## Development
 

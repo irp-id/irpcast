@@ -36,7 +36,6 @@ function buildRequest(target) {
       mirror: settings.mirror,
       drawMouse: settings.drawMouse,
       preview: settings.previewOn,
-      restorePrev: settings.restorePrev,
       passthrough: settings.passthrough,
       lowLatencyInput: settings.lowLatencyInput,
       steadyBitrate: settings.steadyBitrate,

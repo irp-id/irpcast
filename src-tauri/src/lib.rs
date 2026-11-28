@@ -9,7 +9,7 @@ pub use error::{Error, Result};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, PoisonError};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 #[derive(Default)]
 struct AppState {
@@ -42,7 +42,6 @@ pub struct Opts {
     pub mirror: bool,
     pub draw_mouse: bool,
     pub preview: bool,
-    pub restore_prev: bool,
     pub passthrough: bool,
     pub low_latency_input: bool,
     /// Pad desktop/window casts to a constant bitrate so static screens don't stall the TV.
@@ -60,7 +59,6 @@ impl Default for Opts {
             mirror: false,
             draw_mouse: true,
             preview: true,
-            restore_prev: true,
             passthrough: false,
             low_latency_input: true,
             steady_bitrate: true,
@@ -201,6 +199,14 @@ pub fn run() {
             start_cast,
             stop_cast
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Closing the app must also end the cast: stop ffmpeg and the TV's receiver app.
+            if let RunEvent::Exit = event
+                && let Some(session) = app.state::<AppState>().take_session()
+            {
+                session.stop();
+            }
+        });
 }
