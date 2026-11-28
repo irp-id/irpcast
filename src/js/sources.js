@@ -38,9 +38,10 @@ export async function loadCameras() {
 export async function loadWindows() {
   const previous = els.window.value;
   try {
-    const titles = await backend.listWindows();
-    fill(els.window, titles);
-    if (titles.includes(previous)) els.window.value = previous;
+    // Each entry is { handle, title }; the handle identifies the window for capture.
+    const windows = await backend.listWindows();
+    fill(els.window, windows, (w) => [w.handle, w.title]);
+    if (windows.some((w) => w.handle === previous)) els.window.value = previous;
   } catch (e) {
     setStatus(String(e), "error");
   }

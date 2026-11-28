@@ -126,7 +126,7 @@ async fn list_cameras() -> Result<camera::Devices> {
 }
 
 #[tauri::command]
-async fn list_windows() -> Result<Vec<String>> {
+async fn list_windows() -> Result<Vec<camera::WindowInfo>> {
     blocking(camera::list_windows).await
 }
 

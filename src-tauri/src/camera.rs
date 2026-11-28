@@ -113,26 +113,75 @@ pub fn list() -> Result<Devices> {
     Ok(d)
 }
 
-/// Titles of open top-level windows that can be captured (Windows only for now).
-pub fn list_windows() -> Result<Vec<String>> {
+/// A capturable top-level window. The handle is a string so JavaScript never rounds it.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct WindowInfo {
+    pub handle: String,
+    pub title: String,
+}
+
+/// PowerShell that prints "<handle>\t<title>" for every capturable window.
+#[cfg(target_os = "windows")]
+const LIST_WINDOWS_PS: &str = include_str!("list_windows.ps1");
+
+/// Parse the lister's output, dropping our own window and the desktop shell.
+#[cfg(any(target_os = "windows", test))]
+fn parse_window_list(text: &str) -> Vec<WindowInfo> {
+    let mut windows: Vec<WindowInfo> = text
+        .lines()
+        .filter_map(|line| {
+            let (handle, title) = line.split_once('\t')?;
+            let title = title.trim();
+            let valid = handle.parse::<u64>().is_ok()
+                && !title.is_empty()
+                && title != "IRPcast"
+                && title != "Program Manager";
+            valid.then(|| WindowInfo {
+                handle: handle.to_string(),
+                title: title.to_string(),
+            })
+        })
+        .collect();
+    windows.sort_by_key(|w| w.title.to_lowercase());
+    windows.dedup_by(|a, b| a.handle == b.handle);
+    windows
+}
+
+/// Window capture uses ffmpeg's `gfxcapture` (Windows Graphics Capture), added in ffmpeg 8.
+#[cfg(target_os = "windows")]
+fn ensure_window_capture_supported() -> Result<()> {
+    let out = ffmpeg_cmd()
+        .args(["-hide_banner", "-h", "filter=gfxcapture"])
+        .output()
+        .map_err(Error::Ffmpeg)?;
+    if String::from_utf8_lossy(&out.stdout).contains("gfxcapture AVOptions") {
+        Ok(())
+    } else {
+        Err(Error::Unsupported(
+            "Window capture needs ffmpeg 8 or newer. Update ffmpeg (winget upgrade Gyan.FFmpeg).",
+        ))
+    }
+}
+
+/// Open top-level windows that can be captured (Windows only for now).
+pub fn list_windows() -> Result<Vec<WindowInfo>> {
     #[cfg(target_os = "windows")]
     {
+        use base64::Engine;
         use std::os::windows::process::CommandExt;
+
+        ensure_window_capture_supported()?;
+        // -EncodedCommand takes UTF-16LE base64, which avoids any quoting problems.
+        let utf16: Vec<u8> = LIST_WINDOWS_PS
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(utf16);
         let out = Command::new("powershell")
-            .args([
-                "-NoProfile", "-NonInteractive", "-Command",
-                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object -ExpandProperty MainWindowTitle",
-            ])
+            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded])
             .creation_flags(CREATE_NO_WINDOW)
             .output()?;
-        let mut v: Vec<String> = String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty() && l != "IRPcast")
-            .collect();
-        v.sort();
-        v.dedup();
-        Ok(v)
+        Ok(parse_window_list(&String::from_utf8_lossy(&out.stdout)))
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -251,7 +300,7 @@ pub fn input_args(req: &CastRequest) -> Vec<String> {
     {
         let draw = if req.opts.draw_mouse { "1" } else { "0" };
         match req.source_kind.as_str() {
-            "desktop" | "window" => {
+            "desktop" => {
                 a.extend(s(&[
                     "-f",
                     "gdigrab",
@@ -259,13 +308,25 @@ pub fn input_args(req: &CastRequest) -> Vec<String> {
                     &fps_s,
                     "-draw_mouse",
                     draw,
+                    "-i",
+                    "desktop",
                 ]));
-                let input = if req.source_kind == "window" {
-                    format!("title={val}")
-                } else {
-                    "desktop".to_string()
-                };
-                a.extend(["-i".to_string(), input]);
+                if let Some(m) = mic {
+                    a.extend(s(&["-f", "dshow", "-i"]));
+                    a.push(format!("audio={m}"));
+                }
+            }
+            "window" => {
+                // gdigrab returns black for GPU-drawn windows (Chrome, VS Code, UWP apps), so
+                // use Windows Graphics Capture. It only emits a frame when the window changes,
+                // so `fps` repeats the last frame to keep a steady rate for the Chromecast.
+                // The handle is parsed to a number so it can never alter the filter text.
+                let hwnd: u64 = val.parse().unwrap_or(0);
+                a.extend(s(&["-f", "lavfi", "-i"]));
+                a.push(format!(
+                    "gfxcapture=hwnd={hwnd}:max_framerate={fps}:capture_cursor={draw}\
+                     :resize_mode=scale_aspect,hwdownload,format=bgra,fps={fps}"
+                ));
                 if let Some(m) = mic {
                     a.extend(s(&["-f", "dshow", "-i"]));
                     a.push(format!("audio={m}"));
@@ -413,9 +474,33 @@ mod tests {
 
     #[cfg(target_os = "windows")]
     #[test]
-    fn windows_window_capture_targets_the_title() {
-        let a = input_args(&CastRequest::sample("window", "Notepad"));
-        assert!(a.windows(2).any(|w| w == ["-f", "gdigrab"]));
-        assert_eq!(a.last().map(String::as_str), Some("title=Notepad"));
+    fn windows_window_capture_uses_graphics_capture_with_steady_fps() {
+        let a = input_args(&CastRequest::sample("window", "4525910"));
+        assert!(a.windows(2).any(|w| w == ["-f", "lavfi"]));
+        let graph = a.last().unwrap();
+        assert!(graph.starts_with("gfxcapture=hwnd=4525910:max_framerate=30"));
+        assert!(graph.ends_with("hwdownload,format=bgra,fps=30"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn window_handle_cannot_inject_filter_text() {
+        let a = input_args(&CastRequest::sample("window", "1,drawtext=x"));
+        assert!(a.last().unwrap().starts_with("gfxcapture=hwnd=0:"));
+    }
+
+    #[test]
+    fn window_list_is_parsed_sorted_and_filtered() {
+        let text = "300\tZebra - Notepad\n\
+                    100\tapple Chrome\n\
+                    200\tIRPcast\n\
+                    400\tProgram Manager\n\
+                    abc\tBad handle\n\
+                    500\t\n\
+                    100\tapple Chrome\n";
+        let list = parse_window_list(text);
+        let titles: Vec<&str> = list.iter().map(|w| w.title.as_str()).collect();
+        assert_eq!(titles, ["apple Chrome", "Zebra - Notepad"]);
+        assert_eq!(list[0].handle, "100");
     }
 }

@@ -24,7 +24,7 @@ Built with [Tauri](https://tauri.app) (Rust backend + small HTML/JS UI), [ffmpeg
 ## Features
 
 - Finds Chromecasts on your network automatically (mDNS)
-- Sources: camera, desktop, window (Windows), network stream (RTSP, HTTP, RTMP, SRT, raw H.264)
+- Sources: camera, desktop, window (Windows, ffmpeg 8+), network stream (RTSP, HTTP, RTMP, SRT, raw H.264)
 - Live in-app preview, optional full-window camera background, and full screen mode
 - Low-latency H.264/AAC encoding, with optional GPU encoders (NVENC, Quick Sync, AMF) and H.264 passthrough for streams
 - TV volume and mute, and the cast stops automatically when you close the app
@@ -98,7 +98,7 @@ Notes:
 3. **Choose a source** with the tabs:
    - **Camera**: pick a camera and (optionally) a microphone.
    - **Desktop**: casts all monitors as one area, scaled to fit the TV.
-   - **Window**: pick an open window and press **Refresh** if it is missing. Keep it visible and not minimized.
+   - **Window**: pick an open window and press **Refresh** if it is missing. Uses Windows Graphics Capture, so GPU-drawn apps (Chrome, VS Code) work and the window can be partly covered; a minimized window pauses. Needs **ffmpeg 8 or newer**.
    - **Stream**: paste a URL such as `rtsp://raspberrypi.local:8554/cam`.
 4. Choose **resolution**, **FPS** and **bitrate** (720p / 30 fps / 4 Mbps is a good start).
 5. Press **Start casting**. The first time, allow IRPcast through **Windows Firewall** on private networks, because the Chromecast connects back to your PC to fetch the video.
