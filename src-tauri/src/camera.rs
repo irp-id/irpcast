@@ -1,8 +1,12 @@
 //! Capture sources: device enumeration and ffmpeg input/filter arguments.
 
-use crate::CastRequest;
+use crate::{CastRequest, Error, Result};
 use serde::Serialize;
 use std::process::{Command, Stdio};
+
+/// Windows process flag: do not flash a console window for child processes.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Serialize, Default)]
 pub struct Devices {
@@ -16,13 +20,13 @@ pub fn ffmpeg_cmd() -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        c.creation_flags(CREATE_NO_WINDOW);
     }
     c
 }
 
 #[cfg(target_os = "windows")]
-pub fn list() -> Result<Devices, String> {
+pub fn list() -> Result<Devices> {
     let out = ffmpeg_cmd()
         .args([
             "-hide_banner",
@@ -34,7 +38,7 @@ pub fn list() -> Result<Devices, String> {
             "dummy",
         ])
         .output()
-        .map_err(|e| format!("ffmpeg not found ({e}). Install ffmpeg and add it to PATH."))?;
+        .map_err(Error::Ffmpeg)?;
     let text = String::from_utf8_lossy(&out.stderr);
     let mut d = Devices::default();
     for line in text.lines() {
@@ -56,7 +60,7 @@ pub fn list() -> Result<Devices, String> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn list() -> Result<Devices, String> {
+pub fn list() -> Result<Devices> {
     let out = ffmpeg_cmd()
         .args([
             "-hide_banner",
@@ -68,7 +72,7 @@ pub fn list() -> Result<Devices, String> {
             "",
         ])
         .output()
-        .map_err(|e| format!("ffmpeg not found ({e}). Install with `brew install ffmpeg`."))?;
+        .map_err(Error::Ffmpeg)?;
     let text = String::from_utf8_lossy(&out.stderr);
     let mut d = Devices::default();
     let mut section = 0;
@@ -94,7 +98,7 @@ pub fn list() -> Result<Devices, String> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-pub fn list() -> Result<Devices, String> {
+pub fn list() -> Result<Devices> {
     let mut d = Devices::default();
     if let Ok(rd) = std::fs::read_dir("/dev") {
         let mut v: Vec<String> = rd
@@ -110,7 +114,7 @@ pub fn list() -> Result<Devices, String> {
 }
 
 /// Titles of open top-level windows that can be captured (Windows only for now).
-pub fn list_windows() -> Result<Vec<String>, String> {
+pub fn list_windows() -> Result<Vec<String>> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -119,9 +123,8 @@ pub fn list_windows() -> Result<Vec<String>, String> {
                 "-NoProfile", "-NonInteractive", "-Command",
                 "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object -ExpandProperty MainWindowTitle",
             ])
-            .creation_flags(0x0800_0000)
-            .output()
-            .map_err(|e| e.to_string())?;
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()?;
         let mut v: Vec<String> = String::from_utf8_lossy(&out.stdout)
             .lines()
             .map(|l| l.trim().to_string())
@@ -133,7 +136,9 @@ pub fn list_windows() -> Result<Vec<String>, String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        Err("Window capture is only supported on Windows for now.".into())
+        Err(Error::Unsupported(
+            "Window capture is only supported on Windows for now.",
+        ))
     }
 }
 

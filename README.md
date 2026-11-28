@@ -208,9 +208,23 @@ GitHub Actions runs the same checks on Windows, macOS and Linux for every push a
 ## Project structure
 
 ```
-src/                 UI (index.html, main.js, styles.css, logo.svg)
+src/
+  index.html, styles.css, logo.svg
+  main.js            Entry point: wires events to the modules below
+  js/dom.js          All element lookups
+  js/state.js        Shared UI state and derived values
+  js/settings.js     Advanced settings: defaults, persistence, dialog sync
+  js/sources.js      Camera / desktop / window / stream tabs and device lists
+  js/devices.js      Chromecast discovery, remembered selections, TV volume
+  js/cast.js         Start/stop casting, status events
+  js/preview.js      Live preview and camera background
+  js/fullscreen.js   Full-screen preview
+  js/ui.js           Status line and render()
+  js/backend.js      Wrappers around the Tauri commands
+  js/storage.js      localStorage wrapper
 src-tauri/
   src/lib.rs         Tauri commands, request/settings types
+  src/error.rs       Error type shown to the UI
   src/camera.rs      Device listing, ffmpeg input and filter arguments, encoder probing
   src/discovery.rs   mDNS Chromecast discovery
   src/stream.rs      Local HTTP server, ffmpeg pipeline, preview relay

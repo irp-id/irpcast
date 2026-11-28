@@ -1,5 +1,6 @@
 //! Chromecast discovery over mDNS (_googlecast._tcp).
 
+use crate::Result;
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use serde::Serialize;
 use std::time::{Duration, Instant};
@@ -13,11 +14,9 @@ pub struct CastTarget {
     pub port: u16,
 }
 
-pub fn discover(timeout_ms: u64) -> Result<Vec<CastTarget>, String> {
-    let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
-    let rx = daemon
-        .browse("_googlecast._tcp.local.")
-        .map_err(|e| e.to_string())?;
+pub fn discover(timeout_ms: u64) -> Result<Vec<CastTarget>> {
+    let daemon = ServiceDaemon::new()?;
+    let rx = daemon.browse("_googlecast._tcp.local.")?;
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut found: Vec<CastTarget> = Vec::new();
 

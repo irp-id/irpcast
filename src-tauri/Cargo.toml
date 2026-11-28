@@ -25,6 +25,7 @@ rust_cast = "0.21.0"
 mdns-sd = "0.22.0"
 tiny_http = "0.12.0"
 base64 = "0.23.1"
+thiserror = "2.0.21"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

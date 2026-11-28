@@ -1,7 +1,10 @@
 mod camera;
 mod cast;
 mod discovery;
+mod error;
 mod stream;
+
+pub use error::{Error, Result};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -105,54 +108,49 @@ pub struct VolumeInfo {
     pub muted: bool,
 }
 
-#[tauri::command]
-async fn list_cameras() -> Result<camera::Devices, String> {
-    tauri::async_runtime::spawn_blocking(camera::list)
+/// Run blocking work (ffmpeg, sockets) off the async runtime.
+async fn blocking<T, F>(work: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| Error::Task(e.to_string()))?
 }
 
 #[tauri::command]
-async fn list_windows() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(camera::list_windows)
-        .await
-        .map_err(|e| e.to_string())?
+async fn list_cameras() -> Result<camera::Devices> {
+    blocking(camera::list).await
 }
 
 #[tauri::command]
-async fn list_encoders() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(camera::list_encoders)
-        .await
-        .map_err(|e| e.to_string())
+async fn list_windows() -> Result<Vec<String>> {
+    blocking(camera::list_windows).await
 }
 
 #[tauri::command]
-async fn discover_devices() -> Result<Vec<discovery::CastTarget>, String> {
-    tauri::async_runtime::spawn_blocking(|| discovery::discover(3000))
-        .await
-        .map_err(|e| e.to_string())?
+async fn list_encoders() -> Result<Vec<String>> {
+    blocking(|| Ok(camera::list_encoders())).await
 }
 
 #[tauri::command]
-async fn get_volume(ip: String, port: u16) -> Result<VolumeInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || cast::get_volume(&ip, port))
-        .await
-        .map_err(|e| e.to_string())?
+async fn discover_devices() -> Result<Vec<discovery::CastTarget>> {
+    blocking(|| discovery::discover(3000)).await
 }
 
 #[tauri::command]
-async fn set_volume(ip: String, port: u16, level: f32, muted: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || cast::set_volume(&ip, port, level, muted))
-        .await
-        .map_err(|e| e.to_string())?
+async fn get_volume(ip: String, port: u16) -> Result<VolumeInfo> {
+    blocking(move || cast::get_volume(&ip, port)).await
 }
 
 #[tauri::command]
-async fn start_cast(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    req: CastRequest,
-) -> Result<(), String> {
+async fn set_volume(ip: String, port: u16, level: f32, muted: bool) -> Result<()> {
+    blocking(move || cast::set_volume(&ip, port, level, muted)).await
+}
+
+#[tauri::command]
+async fn start_cast(app: AppHandle, state: State<'_, AppState>, req: CastRequest) -> Result<()> {
     // Tear down any previous session first.
     if let Some(old) = state.take_session() {
         old.stop();
@@ -163,23 +161,24 @@ async fn start_cast(
         let b64 = base64::engine::general_purpose::STANDARD.encode(jpeg);
         let _ = preview_handle.emit("preview-frame", b64);
     });
-    let session = tauri::async_runtime::spawn_blocking(move || {
+    let session = blocking(move || {
         cast::Session::start(req, preview, move |status: &str| {
             let _ = handle.emit("cast-status", status.to_string());
         })
     })
-    .await
-    .map_err(|e| e.to_string())??;
+    .await?;
     state.set_session(session);
     Ok(())
 }
 
 #[tauri::command]
-async fn stop_cast(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+async fn stop_cast(app: AppHandle, state: State<'_, AppState>) -> Result<()> {
     if let Some(s) = state.take_session() {
-        tauri::async_runtime::spawn_blocking(move || s.stop())
-            .await
-            .map_err(|e| e.to_string())?;
+        blocking(move || {
+            s.stop();
+            Ok(())
+        })
+        .await?;
     }
     let _ = app.emit("cast-status", "stopped");
     Ok(())

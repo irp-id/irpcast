@@ -1,7 +1,7 @@
 //! Chromecast session: launches Default Media Receiver and loads our live stream URL.
 
-use crate::CastRequest;
 use crate::stream::{PreviewFn, StreamServer};
+use crate::{CastRequest, Error, Result, VolumeInfo};
 use rust_cast::channels::heartbeat::HeartbeatResponse;
 use rust_cast::channels::media::{Media, StreamType};
 use rust_cast::channels::receiver::CastDeviceApp;
@@ -29,42 +29,40 @@ const DEFAULT_RECEIVER_ID: &str = "CC1AD845";
 const BACKDROP_ID: &str = "E8C28D3C";
 /// Transport id of the Chromecast platform receiver (volume, app launch/stop).
 const PLATFORM_RECEIVER: &str = "receiver-0";
+/// Port the Chromecast listens on for CASTV2, used to pick the right local network interface.
+const CAST_PORT: u16 = 8009;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Open a connection to the Chromecast platform receiver.
-fn open_receiver<'a>(ip: &str, port: u16) -> Result<CastDevice<'a>, String> {
+fn open_receiver<'a>(ip: &str, port: u16) -> Result<CastDevice<'a>> {
     let device = CastDevice::connect_without_host_verification(ip.to_string(), port)
-        .map_err(|e| format!("Cannot connect to Chromecast: {e}"))?;
-    device
-        .connection
-        .connect(PLATFORM_RECEIVER)
-        .map_err(|e| e.to_string())?;
+        .map_err(Error::Connect)?;
+    device.connection.connect(PLATFORM_RECEIVER)?;
     Ok(device)
 }
 
 /// Read volume/mute from the Chromecast over a short-lived connection.
-pub fn get_volume(ip: &str, port: u16) -> Result<crate::VolumeInfo, String> {
-    let dev = open_receiver(ip, port)?;
-    let st = dev.receiver.get_status().map_err(|e| e.to_string())?;
-    Ok(crate::VolumeInfo {
-        level: st.volume.level.unwrap_or(1.0),
-        muted: st.volume.muted.unwrap_or(false),
+pub fn get_volume(ip: &str, port: u16) -> Result<VolumeInfo> {
+    let status = open_receiver(ip, port)?.receiver.get_status()?;
+    Ok(VolumeInfo {
+        level: status.volume.level.unwrap_or(1.0),
+        muted: status.volume.muted.unwrap_or(false),
     })
 }
 
 /// Set Chromecast volume (0.0 - 1.0) and mute state.
-pub fn set_volume(ip: &str, port: u16, level: f32, muted: bool) -> Result<(), String> {
-    let dev = open_receiver(ip, port)?;
-    dev.receiver
-        .set_volume((level.clamp(0.0, 1.0), muted))
-        .map_err(|e| e.to_string())?;
+pub fn set_volume(ip: &str, port: u16, level: f32, muted: bool) -> Result<()> {
+    open_receiver(ip, port)?
+        .receiver
+        .set_volume((level.clamp(0.0, 1.0), muted))?;
     Ok(())
 }
 
 /// Local IPv4 address that routes to the Chromecast.
-fn local_ip_for(target: &str) -> Result<String, String> {
-    let s = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
-    s.connect((target, 8009)).map_err(|e| e.to_string())?;
-    Ok(s.local_addr().map_err(|e| e.to_string())?.ip().to_string())
+fn local_ip_for(target: &str) -> Result<String> {
+    let socket = UdpSocket::bind("0.0.0.0:0")?;
+    socket.connect((target, CAST_PORT))?;
+    Ok(socket.local_addr()?.ip().to_string())
 }
 
 /// Connect, launch the receiver and load the stream. Runs on the session thread
@@ -72,7 +70,7 @@ fn local_ip_for(target: &str) -> Result<String, String> {
 fn connect_and_load<'a>(
     req: &CastRequest,
     url: String,
-) -> Result<(CastDevice<'a>, Option<String>), String> {
+) -> Result<(CastDevice<'a>, Option<String>)> {
     let device = open_receiver(&req.device_ip, req.device_port)?;
     // Remember what was running so we can bring it back when casting stops.
     let prev_app = device.receiver.get_status().ok().and_then(|s| {
@@ -83,26 +81,19 @@ fn connect_and_load<'a>(
     });
     let app = device
         .receiver
-        .launch_app(&CastDeviceApp::DefaultMediaReceiver)
-        .map_err(|e| format!("Cannot launch receiver: {e}"))?;
-    device
-        .connection
-        .connect(app.transport_id.as_str())
-        .map_err(|e| e.to_string())?;
-    device
-        .media
-        .load(
-            app.transport_id.as_str(),
-            app.session_id.as_str(),
-            &Media {
-                content_id: url,
-                stream_type: StreamType::Live,
-                content_type: "video/mp4".into(),
-                metadata: None,
-                duration: None,
-            },
-        )
-        .map_err(|e| format!("Load failed: {e}"))?;
+        .launch_app(&CastDeviceApp::DefaultMediaReceiver)?;
+    device.connection.connect(app.transport_id.as_str())?;
+    device.media.load(
+        app.transport_id.as_str(),
+        app.session_id.as_str(),
+        &Media {
+            content_id: url,
+            stream_type: StreamType::Live,
+            content_type: "video/mp4".into(),
+            metadata: None,
+            duration: None,
+        },
+    )?;
     Ok((device, prev_app))
 }
 
@@ -111,7 +102,7 @@ impl Session {
         req: CastRequest,
         preview: PreviewFn,
         status: impl Fn(&str) + Send + 'static,
-    ) -> Result<Session, String> {
+    ) -> Result<Session> {
         status("connecting");
         let local_ip = local_ip_for(&req.device_ip)?;
         let server = StreamServer::start(req.clone(), preview)?;
@@ -119,7 +110,7 @@ impl Session {
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let flag = stop_flag.clone();
-        let (tx, rx) = mpsc::channel::<Result<Option<String>, String>>();
+        let (tx, rx) = mpsc::channel::<Result<Option<String>>>();
         let req2 = req.clone();
 
         thread::spawn(move || {
@@ -151,7 +142,7 @@ impl Session {
             }
         });
 
-        match rx.recv_timeout(Duration::from_secs(25)) {
+        match rx.recv_timeout(CONNECT_TIMEOUT) {
             Ok(Ok(prev_app)) => Ok(Session {
                 server,
                 stop_flag,
@@ -167,7 +158,7 @@ impl Session {
             Err(_) => {
                 stop_flag.store(true, Ordering::Relaxed);
                 server.stop();
-                Err("Timed out connecting to Chromecast".into())
+                Err(Error::Timeout)
             }
         }
     }

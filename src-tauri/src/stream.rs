@@ -1,7 +1,7 @@
 //! Local HTTP server: every GET spawns ffmpeg and pipes live fragmented MP4 to the client.
 
-use crate::CastRequest;
 use crate::camera::{ffmpeg_cmd, input_args, s};
+use crate::{CastRequest, Error, Result};
 use std::io::Read;
 use std::net::TcpListener;
 use std::process::{Child, Stdio};
@@ -126,13 +126,13 @@ fn encoder_args(req: &CastRequest, has_audio: bool) -> Vec<String> {
 }
 
 impl StreamServer {
-    pub fn start(req: CastRequest, preview: PreviewFn) -> Result<Self, String> {
-        let server = Arc::new(Server::http("0.0.0.0:0").map_err(|e| e.to_string())?);
+    pub fn start(req: CastRequest, preview: PreviewFn) -> Result<Self> {
+        let server = Arc::new(Server::http("0.0.0.0:0").map_err(|e| Error::Server(e.to_string()))?);
         let port = server
             .server_addr()
             .to_ip()
             .map(|a| a.port())
-            .ok_or("no port")?;
+            .ok_or_else(|| Error::Server("no port assigned".into()))?;
         let stop = Arc::new(AtomicBool::new(false));
         let children: Arc<Mutex<Vec<Child>>> = Arc::new(Mutex::new(Vec::new()));
 
