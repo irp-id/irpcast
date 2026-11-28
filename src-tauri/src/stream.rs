@@ -1,13 +1,13 @@
 //! Local HTTP server: every GET spawns ffmpeg and pipes live fragmented MP4 to the client.
 
-use crate::camera::{ffmpeg_cmd, input_args};
 use crate::CastRequest;
+use crate::camera::{ffmpeg_cmd, input_args, s};
 use std::io::Read;
 use std::net::TcpListener;
 use std::process::{Child, Stdio};
 use std::sync::{
+    Arc, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
 };
 use std::thread;
 use tiny_http::{Header, Response, Server, StatusCode};
@@ -21,10 +21,6 @@ pub struct StreamServer {
     children: Arc<Mutex<Vec<Child>>>,
 }
 
-fn s(v: &[&str]) -> Vec<String> {
-    v.iter().map(|x| x.to_string()).collect()
-}
-
 fn encoder_args(req: &CastRequest, has_audio: bool) -> Vec<String> {
     let o = &req.opts;
     let br = req.bitrate_kbps;
@@ -36,32 +32,93 @@ fn encoder_args(req: &CastRequest, has_audio: bool) -> Vec<String> {
     } else {
         a.extend(crate::camera::video_filter_args(req));
         match o.encoder.as_str() {
-            "h264_nvenc" => a.extend(s(&["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ll", "-rc", "cbr", "-zerolatency", "1"])),
-            "h264_qsv" => a.extend(s(&["-c:v", "h264_qsv", "-preset", "veryfast", "-look_ahead", "0"])),
-            "h264_amf" => a.extend(s(&["-c:v", "h264_amf", "-usage", "ultralowlatency", "-rc", "cbr"])),
-            _ => a.extend(s(&["-c:v", "libx264", "-preset", &o.preset, "-tune", "zerolatency"])),
+            "h264_nvenc" => a.extend(s(&[
+                "-c:v",
+                "h264_nvenc",
+                "-preset",
+                "p1",
+                "-tune",
+                "ll",
+                "-rc",
+                "cbr",
+                "-zerolatency",
+                "1",
+            ])),
+            "h264_qsv" => a.extend(s(&[
+                "-c:v",
+                "h264_qsv",
+                "-preset",
+                "veryfast",
+                "-look_ahead",
+                "0",
+            ])),
+            "h264_amf" => a.extend(s(&[
+                "-c:v",
+                "h264_amf",
+                "-usage",
+                "ultralowlatency",
+                "-rc",
+                "cbr",
+            ])),
+            _ => a.extend(s(&[
+                "-c:v",
+                "libx264",
+                "-preset",
+                &o.preset,
+                "-tune",
+                "zerolatency",
+            ])),
         }
-        let gop = ((req.fps.max(1) as f32) * o.gop_seconds.clamp(0.25, 5.0)).round().max(1.0) as u32;
-        a.extend(s(&["-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.1", "-bf", "0"]));
+        let gop = ((req.fps.max(1) as f32) * o.gop_seconds.clamp(0.25, 5.0))
+            .round()
+            .max(1.0) as u32;
         a.extend(s(&[
-            "-g", &gop.to_string(),
-            "-b:v", &format!("{br}k"),
-            "-maxrate", &format!("{br}k"),
-            "-bufsize", &format!("{}k", br * 2),
+            "-pix_fmt",
+            "yuv420p",
+            "-profile:v",
+            "high",
+            "-level",
+            "4.1",
+            "-bf",
+            "0",
+        ]));
+        a.extend(s(&[
+            "-g",
+            &gop.to_string(),
+            "-b:v",
+            &format!("{br}k"),
+            "-maxrate",
+            &format!("{br}k"),
+            "-bufsize",
+            &format!("{}k", br * 2),
         ]));
     }
     if has_audio {
         if (o.mic_gain - 1.0).abs() > 0.01 && req.source_kind != "stream" {
             a.extend(s(&["-af", &format!("volume={}", o.mic_gain)]));
         }
-        a.extend(s(&["-c:a", "aac", "-b:a", &format!("{}k", o.audio_kbps), "-ar", "48000", "-ac", "2"]));
+        a.extend(s(&[
+            "-c:a",
+            "aac",
+            "-b:a",
+            &format!("{}k", o.audio_kbps),
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+        ]));
     } else {
         a.push("-an".into());
     }
     a.extend(
         [
-            "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
-            "-flush_packets", "1", "pipe:1",
+            "-f",
+            "mp4",
+            "-movflags",
+            "frag_keyframe+empty_moov+default_base_moof",
+            "-flush_packets",
+            "1",
+            "pipe:1",
         ]
         .map(String::from),
     );
@@ -71,7 +128,11 @@ fn encoder_args(req: &CastRequest, has_audio: bool) -> Vec<String> {
 impl StreamServer {
     pub fn start(req: CastRequest, preview: PreviewFn) -> Result<Self, String> {
         let server = Arc::new(Server::http("0.0.0.0:0").map_err(|e| e.to_string())?);
-        let port = server.server_addr().to_ip().map(|a| a.port()).ok_or("no port")?;
+        let port = server
+            .server_addr()
+            .to_ip()
+            .map(|a| a.port())
+            .ok_or("no port")?;
         let stop = Arc::new(AtomicBool::new(false));
         let children: Arc<Mutex<Vec<Child>>> = Arc::new(Mutex::new(Vec::new()));
 
@@ -87,19 +148,29 @@ impl StreamServer {
                 thread::spawn(move || serve(request, req, kids, preview));
             }
         });
-        Ok(Self { port, stop, server, children })
+        Ok(Self {
+            port,
+            stop,
+            server,
+            children,
+        })
     }
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
         self.server.unblock();
-        for c in self.children.lock().unwrap().iter_mut() {
+        for c in lock(&self.children).iter_mut() {
             let _ = c.kill();
         }
     }
 }
 
-fn serve(request: tiny_http::Request, req: CastRequest, kids: Arc<Mutex<Vec<Child>>>, preview: PreviewFn) {
+fn serve(
+    request: tiny_http::Request,
+    req: CastRequest,
+    kids: Arc<Mutex<Vec<Child>>>,
+    preview: PreviewFn,
+) {
     let mic = req.microphone.as_deref().filter(|m| !m.is_empty());
     let has_audio = req.source_kind == "stream" || mic.is_some();
     let mut cmd = ffmpeg_cmd();
@@ -107,7 +178,11 @@ fn serve(request: tiny_http::Request, req: CastRequest, kids: Arc<Mutex<Vec<Chil
     cmd.args(input_args(&req));
     cmd.args(encoder_args(&req, has_audio));
     // Second output: small MJPEG feed for the in-app preview (the source is opened only once).
-    let listener = if req.opts.preview { TcpListener::bind("127.0.0.1:0").ok() } else { None };
+    let listener = if req.opts.preview {
+        TcpListener::bind("127.0.0.1:0").ok()
+    } else {
+        None
+    };
     if let Some(l) = &listener {
         let p = l.local_addr().map(|a| a.port()).unwrap_or(0);
         let flip = if req.opts.mirror { "hflip," } else { "" };
@@ -128,20 +203,22 @@ fn serve(request: tiny_http::Request, req: CastRequest, kids: Arc<Mutex<Vec<Chil
     if let Some(l) = listener {
         thread::spawn(move || preview_relay(l, preview));
     }
-    let Some(stdout) = child.stdout.take() else { return };
+    let Some(stdout) = child.stdout.take() else {
+        return;
+    };
     let pid = child.id();
-    kids.lock().unwrap().push(child);
+    lock(&kids).push(child);
 
-    let headers = vec![
-        Header::from_bytes("Content-Type", "video/mp4").unwrap(),
-        Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap(),
-        Header::from_bytes("Cache-Control", "no-cache, no-store").unwrap(),
-    ];
     // Unknown length -> chunked transfer encoding (live stream).
-    let resp = Response::new(StatusCode(200), headers, ReadWrap(stdout), None, None);
+    let headers = vec![
+        header("Content-Type", "video/mp4"),
+        header("Access-Control-Allow-Origin", "*"),
+        header("Cache-Control", "no-cache, no-store"),
+    ];
+    let resp = Response::new(StatusCode(200), headers, stdout, None, None);
     let _ = request.respond(resp); // returns when client disconnects or ffmpeg exits
 
-    let mut list = kids.lock().unwrap();
+    let mut list = lock(&kids);
     if let Some(pos) = list.iter().position(|c| c.id() == pid) {
         let mut c = list.remove(pos);
         let _ = c.kill();
@@ -149,16 +226,49 @@ fn serve(request: tiny_http::Request, req: CastRequest, kids: Arc<Mutex<Vec<Chil
     }
 }
 
-struct ReadWrap(std::process::ChildStdout);
-impl Read for ReadWrap {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.0.read(buf)
-    }
+fn header(name: &str, value: &str) -> Header {
+    // Only called with fixed ASCII literals, which are always valid header text.
+    Header::from_bytes(name, value).expect("static header is valid ASCII")
 }
 
-/// Accept ffmpeg's preview connection and forward complete JPEG frames.
+/// Lock a mutex, recovering the data if another thread panicked while holding it.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+const JPEG_SOI: [u8; 2] = [0xFF, 0xD8];
+const JPEG_EOI: [u8; 2] = [0xFF, 0xD9];
+/// Safety valve: drop the buffer if no complete frame ever shows up.
+const MAX_PREVIEW_BUFFER: usize = 4 * 1024 * 1024;
+
+fn find_marker(buf: &[u8], from: usize, marker: [u8; 2]) -> Option<usize> {
+    buf[from..]
+        .windows(2)
+        .position(|w| w == marker)
+        .map(|p| p + from)
+}
+
+/// Remove every complete JPEG frame from `buf` and return the newest one.
+/// A trailing partial frame is kept for the next read; leading garbage is dropped.
+fn take_latest_frame(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
+    let mut latest = None;
+    while let Some(start) = find_marker(buf, 0, JPEG_SOI) {
+        let Some(end) = find_marker(buf, start + 2, JPEG_EOI) else {
+            buf.drain(..start);
+            break;
+        };
+        let stop = end + 2;
+        latest = Some(buf[start..stop].to_vec());
+        buf.drain(..stop);
+    }
+    latest
+}
+
+/// Accept ffmpeg's preview connection and forward the newest JPEG frame of each read.
 fn preview_relay(listener: TcpListener, preview: PreviewFn) {
-    let Ok((mut sock, _)) = listener.accept() else { return };
+    let Ok((mut sock, _)) = listener.accept() else {
+        return;
+    };
     let mut buf: Vec<u8> = Vec::with_capacity(128 * 1024);
     let mut chunk = [0u8; 16 * 1024];
     loop {
@@ -166,22 +276,101 @@ fn preview_relay(listener: TcpListener, preview: PreviewFn) {
             Ok(0) | Err(_) => break,
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
         }
-        // Emit complete frames (SOI FFD8 ... EOI FFD9); keep only the newest per read.
-        let mut latest: Option<Vec<u8>> = None;
-        while let Some(start) = buf.windows(2).position(|w| w == [0xFF, 0xD8]) {
-            let Some(end) = buf[start + 2..].windows(2).position(|w| w == [0xFF, 0xD9]) else {
-                buf.drain(..start);
-                break;
-            };
-            let stop = start + 2 + end + 2;
-            latest = Some(buf[start..stop].to_vec());
-            buf.drain(..stop);
+        if let Some(frame) = take_latest_frame(&mut buf) {
+            preview(frame);
         }
-        if let Some(f) = latest {
-            preview(f);
-        }
-        if buf.len() > 4 * 1024 * 1024 {
+        if buf.len() > MAX_PREVIEW_BUFFER {
             buf.clear();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(kind: &str) -> CastRequest {
+        CastRequest::sample(kind, "src")
+    }
+
+    fn has_pair(args: &[String], key: &str, value: &str) -> bool {
+        args.windows(2).any(|w| w[0] == key && w[1] == value)
+    }
+
+    #[test]
+    fn software_encoder_defaults() {
+        let a = encoder_args(&req("camera"), false);
+        assert!(has_pair(&a, "-c:v", "libx264"));
+        assert!(has_pair(&a, "-preset", "ultrafast"));
+        assert!(has_pair(&a, "-g", "30")); // 30 fps x 1 s
+        assert!(has_pair(&a, "-b:v", "4000k"));
+        assert!(a.contains(&"-an".to_string()));
+        assert_eq!(a.last().map(String::as_str), Some("pipe:1"));
+    }
+
+    #[test]
+    fn gpu_encoder_is_selected() {
+        let mut r = req("camera");
+        r.opts.encoder = "h264_nvenc".into();
+        assert!(has_pair(&encoder_args(&r, false), "-c:v", "h264_nvenc"));
+    }
+
+    #[test]
+    fn keyframe_interval_scales_with_fps() {
+        let mut r = req("camera");
+        r.fps = 25;
+        r.opts.gop_seconds = 0.5;
+        assert!(has_pair(&encoder_args(&r, false), "-g", "13"));
+    }
+
+    #[test]
+    fn passthrough_only_applies_to_streams() {
+        let mut r = req("stream");
+        r.opts.passthrough = true;
+        assert!(has_pair(&encoder_args(&r, true), "-c:v", "copy"));
+
+        let mut c = req("camera");
+        c.opts.passthrough = true;
+        assert!(has_pair(&encoder_args(&c, false), "-c:v", "libx264"));
+    }
+
+    #[test]
+    fn audio_uses_configured_bitrate_and_gain() {
+        let mut r = req("camera");
+        r.opts.audio_kbps = 192;
+        r.opts.mic_gain = 2.0;
+        let a = encoder_args(&r, true);
+        assert!(has_pair(&a, "-b:a", "192k"));
+        assert!(has_pair(&a, "-af", "volume=2"));
+        assert!(!a.contains(&"-an".to_string()));
+    }
+
+    fn jpeg(payload: &[u8]) -> Vec<u8> {
+        let mut f = JPEG_SOI.to_vec();
+        f.extend_from_slice(payload);
+        f.extend_from_slice(&JPEG_EOI);
+        f
+    }
+
+    #[test]
+    fn newest_frame_wins_and_buffer_is_drained() {
+        let mut buf = [jpeg(b"one"), jpeg(b"two")].concat();
+        assert_eq!(take_latest_frame(&mut buf), Some(jpeg(b"two")));
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn partial_frame_is_kept_and_garbage_dropped() {
+        let mut buf = b"junk".to_vec();
+        buf.extend_from_slice(&jpeg(b"done"));
+        buf.extend_from_slice(&[0xFF, 0xD8, 1, 2, 3]); // unfinished frame
+        assert_eq!(take_latest_frame(&mut buf), Some(jpeg(b"done")));
+        assert_eq!(buf, vec![0xFF, 0xD8, 1, 2, 3]);
+    }
+
+    #[test]
+    fn no_frame_returns_none() {
+        let mut buf = vec![1, 2, 3];
+        assert_eq!(take_latest_frame(&mut buf), None);
     }
 }

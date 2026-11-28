@@ -5,12 +5,26 @@ mod stream;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use tauri::{AppHandle, Emitter, State};
 
 #[derive(Default)]
 struct AppState {
     session: Mutex<Option<cast::Session>>,
+}
+
+impl AppState {
+    /// Take the active session out of the state (if any). Survives a poisoned lock.
+    fn take_session(&self) -> Option<cast::Session> {
+        self.session
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    fn set_session(&self, session: cast::Session) {
+        *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(session);
+    }
 }
 
 /// Advanced settings (all optional on the wire; defaults below).
@@ -64,6 +78,25 @@ pub struct CastRequest {
     pub bitrate_kbps: u32,
     #[serde(default)]
     pub opts: Opts,
+}
+
+#[cfg(test)]
+impl CastRequest {
+    /// A valid 720p30 request for unit tests.
+    pub fn sample(kind: &str, value: &str) -> Self {
+        Self {
+            device_ip: "192.168.1.10".into(),
+            device_port: 8009,
+            source_kind: kind.into(),
+            source_value: value.into(),
+            microphone: None,
+            width: 1280,
+            height: 720,
+            fps: 30,
+            bitrate_kbps: 4000,
+            opts: Opts::default(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -121,8 +154,7 @@ async fn start_cast(
     req: CastRequest,
 ) -> Result<(), String> {
     // Tear down any previous session first.
-    let old = state.session.lock().unwrap().take();
-    if let Some(old) = old {
+    if let Some(old) = state.take_session() {
         old.stop();
     }
     let handle = app.clone();
@@ -138,14 +170,13 @@ async fn start_cast(
     })
     .await
     .map_err(|e| e.to_string())??;
-    *state.session.lock().unwrap() = Some(session);
+    state.set_session(session);
     Ok(())
 }
 
 #[tauri::command]
 async fn stop_cast(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let session = state.session.lock().unwrap().take();
-    if let Some(s) = session {
+    if let Some(s) = state.take_session() {
         tauri::async_runtime::spawn_blocking(move || s.stop())
             .await
             .map_err(|e| e.to_string())?;

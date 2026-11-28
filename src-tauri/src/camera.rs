@@ -24,14 +24,24 @@ pub fn ffmpeg_cmd() -> Command {
 #[cfg(target_os = "windows")]
 pub fn list() -> Result<Devices, String> {
     let out = ffmpeg_cmd()
-        .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
+        .args([
+            "-hide_banner",
+            "-list_devices",
+            "true",
+            "-f",
+            "dshow",
+            "-i",
+            "dummy",
+        ])
         .output()
         .map_err(|e| format!("ffmpeg not found ({e}). Install ffmpeg and add it to PATH."))?;
     let text = String::from_utf8_lossy(&out.stderr);
     let mut d = Devices::default();
     for line in text.lines() {
         // ... "Integrated Camera" (video)
-        let (Some(a), Some(b)) = (line.find('"'), line.rfind('"')) else { continue };
+        let (Some(a), Some(b)) = (line.find('"'), line.rfind('"')) else {
+            continue;
+        };
         if b <= a {
             continue;
         }
@@ -48,7 +58,15 @@ pub fn list() -> Result<Devices, String> {
 #[cfg(target_os = "macos")]
 pub fn list() -> Result<Devices, String> {
     let out = ffmpeg_cmd()
-        .args(["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""])
+        .args([
+            "-hide_banner",
+            "-f",
+            "avfoundation",
+            "-list_devices",
+            "true",
+            "-i",
+            "",
+        ])
         .output()
         .map_err(|e| format!("ffmpeg not found ({e}). Install with `brew install ffmpeg`."))?;
     let text = String::from_utf8_lossy(&out.stderr);
@@ -128,7 +146,24 @@ pub fn list_encoders() -> Vec<String> {
             let c = c.to_string();
             std::thread::spawn(move || {
                 let ok = ffmpeg_cmd()
-                    .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=640x360:r=1", "-frames:v", "1", "-pix_fmt", "yuv420p", "-c:v", &c, "-f", "null", "-"])
+                    .args([
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "color=c=black:s=640x360:r=1",
+                        "-frames:v",
+                        "1",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-c:v",
+                        &c,
+                        "-f",
+                        "null",
+                        "-",
+                    ])
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .status()
@@ -150,7 +185,8 @@ pub fn list_encoders() -> Vec<String> {
     v
 }
 
-fn s(v: &[&str]) -> Vec<String> {
+/// Convert string literals into owned ffmpeg arguments.
+pub(crate) fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()
 }
 
@@ -163,7 +199,9 @@ pub fn video_filter_args(req: &CastRequest) -> Vec<String> {
     }
     // Camera is asked for the exact size; screens/streams are letterboxed into it.
     if req.source_kind != "camera" {
-        f.push(format!("scale={w}:{h}:force_original_aspect_ratio=decrease:flags=bicubic"));
+        f.push(format!(
+            "scale={w}:{h}:force_original_aspect_ratio=decrease:flags=bicubic"
+        ));
         f.push(format!("pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"));
     }
     f.push("format=yuv420p".into());
@@ -182,7 +220,16 @@ pub fn input_args(req: &CastRequest) -> Vec<String> {
     if req.source_kind == "stream" {
         // Network stream (e.g. Raspberry Pi): keep input buffering to a minimum.
         if req.opts.low_latency_input {
-            a.extend(s(&["-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "500000", "-analyzeduration", "500000"]));
+            a.extend(s(&[
+                "-fflags",
+                "nobuffer",
+                "-flags",
+                "low_delay",
+                "-probesize",
+                "500000",
+                "-analyzeduration",
+                "500000",
+            ]));
         }
         let lower = val.to_ascii_lowercase();
         if lower.starts_with("rtsp://") || lower.starts_with("rtsps://") {
@@ -200,8 +247,19 @@ pub fn input_args(req: &CastRequest) -> Vec<String> {
         let draw = if req.opts.draw_mouse { "1" } else { "0" };
         match req.source_kind.as_str() {
             "desktop" | "window" => {
-                a.extend(s(&["-f", "gdigrab", "-framerate", &fps_s, "-draw_mouse", draw]));
-                let input = if req.source_kind == "window" { format!("title={val}") } else { "desktop".to_string() };
+                a.extend(s(&[
+                    "-f",
+                    "gdigrab",
+                    "-framerate",
+                    &fps_s,
+                    "-draw_mouse",
+                    draw,
+                ]));
+                let input = if req.source_kind == "window" {
+                    format!("title={val}")
+                } else {
+                    "desktop".to_string()
+                };
                 a.extend(["-i".to_string(), input]);
                 if let Some(m) = mic {
                     a.extend(s(&["-f", "dshow", "-i"]));
@@ -209,7 +267,16 @@ pub fn input_args(req: &CastRequest) -> Vec<String> {
                 }
             }
             _ => {
-                a.extend(s(&["-f", "dshow", "-rtbufsize", "64M", "-video_size", &size, "-framerate", &fps_s]));
+                a.extend(s(&[
+                    "-f",
+                    "dshow",
+                    "-rtbufsize",
+                    "64M",
+                    "-video_size",
+                    &size,
+                    "-framerate",
+                    &fps_s,
+                ]));
                 let input = match mic {
                     Some(m) => format!("video={val}:audio={m}"),
                     None => format!("video={val}"),
@@ -220,7 +287,9 @@ pub fn input_args(req: &CastRequest) -> Vec<String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let m = mic.map(|m| m.split(':').next().unwrap_or("0").to_string()).unwrap_or("none".into());
+        let m = mic
+            .map(|m| m.split(':').next().unwrap_or("0").to_string())
+            .unwrap_or("none".into());
         let idx = if req.source_kind == "desktop" {
             list()
                 .ok()
@@ -242,10 +311,26 @@ pub fn input_args(req: &CastRequest) -> Vec<String> {
     {
         if req.source_kind == "desktop" {
             let display = std::env::var("DISPLAY").unwrap_or(":0.0".into());
-            a.extend(s(&["-f", "x11grab", "-framerate", &fps_s, "-draw_mouse", if req.opts.draw_mouse { "1" } else { "0" }, "-i"]));
+            a.extend(s(&[
+                "-f",
+                "x11grab",
+                "-framerate",
+                &fps_s,
+                "-draw_mouse",
+                if req.opts.draw_mouse { "1" } else { "0" },
+                "-i",
+            ]));
             a.push(display);
         } else {
-            a.extend(s(&["-f", "v4l2", "-video_size", &size, "-framerate", &fps_s, "-i"]));
+            a.extend(s(&[
+                "-f",
+                "v4l2",
+                "-video_size",
+                &size,
+                "-framerate",
+                &fps_s,
+                "-i",
+            ]));
             a.push(val.to_string());
         }
         if let Some(m) = mic {
@@ -253,4 +338,79 @@ pub fn input_args(req: &CastRequest) -> Vec<String> {
         }
     }
     a
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn filter(args: &[String]) -> &str {
+        assert_eq!(args[0], "-vf");
+        &args[1]
+    }
+
+    #[test]
+    fn camera_is_not_rescaled() {
+        let a = video_filter_args(&CastRequest::sample("camera", "cam"));
+        assert_eq!(filter(&a), "format=yuv420p");
+    }
+
+    #[test]
+    fn screens_are_letterboxed_to_the_target_size() {
+        let a = video_filter_args(&CastRequest::sample("desktop", ""));
+        let f = filter(&a);
+        assert!(f.contains("scale=1280:720:force_original_aspect_ratio=decrease"));
+        assert!(f.contains("pad=1280:720:(ow-iw)/2:(oh-ih)/2"));
+        assert!(f.ends_with("format=yuv420p"));
+    }
+
+    #[test]
+    fn mirror_flips_first() {
+        let mut r = CastRequest::sample("desktop", "");
+        r.opts.mirror = true;
+        assert!(filter(&video_filter_args(&r)).starts_with("hflip,"));
+    }
+
+    #[test]
+    fn rtsp_streams_use_tcp_transport() {
+        let a = input_args(&CastRequest::sample("stream", "rtsp://pi:8554/cam"));
+        assert!(a.windows(2).any(|w| w == ["-rtsp_transport", "tcp"]));
+        assert_eq!(a.last().map(String::as_str), Some("rtsp://pi:8554/cam"));
+    }
+
+    #[test]
+    fn raw_tcp_streams_are_parsed_as_h264() {
+        let a = input_args(&CastRequest::sample("stream", "tcp://pi:8888"));
+        assert!(a.windows(2).any(|w| w == ["-f", "h264"]));
+        assert!(a.contains(&"-use_wallclock_as_timestamps".to_string()));
+    }
+
+    #[test]
+    fn low_latency_input_can_be_disabled() {
+        let mut r = CastRequest::sample("stream", "http://pi/stream");
+        assert!(input_args(&r).contains(&"nobuffer".to_string()));
+        r.opts.low_latency_input = false;
+        assert!(!input_args(&r).contains(&"nobuffer".to_string()));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_camera_uses_dshow_with_audio() {
+        let mut r = CastRequest::sample("camera", "Integrated Camera");
+        r.microphone = Some("Mic".into());
+        let a = input_args(&r);
+        assert!(a.windows(2).any(|w| w == ["-f", "dshow"]));
+        assert_eq!(
+            a.last().map(String::as_str),
+            Some("video=Integrated Camera:audio=Mic")
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_window_capture_targets_the_title() {
+        let a = input_args(&CastRequest::sample("window", "Notepad"));
+        assert!(a.windows(2).any(|w| w == ["-f", "gdigrab"]));
+        assert_eq!(a.last().map(String::as_str), Some("title=Notepad"));
+    }
 }

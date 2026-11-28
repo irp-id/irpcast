@@ -1,15 +1,16 @@
 //! Chromecast session: launches Default Media Receiver and loads our live stream URL.
 
-use crate::stream::{PreviewFn, StreamServer};
 use crate::CastRequest;
+use crate::stream::{PreviewFn, StreamServer};
 use rust_cast::channels::heartbeat::HeartbeatResponse;
 use rust_cast::channels::media::{Media, StreamType};
 use rust_cast::channels::receiver::CastDeviceApp;
 use rust_cast::{CastDevice, ChannelMessage};
 use std::net::UdpSocket;
 use std::sync::{
+    Arc,
     atomic::{AtomicBool, Ordering},
-    mpsc, Arc,
+    mpsc,
 };
 use std::thread;
 use std::time::Duration;
@@ -24,10 +25,25 @@ pub struct Session {
     restore_prev: bool,
 }
 
+const DEFAULT_RECEIVER_ID: &str = "CC1AD845";
+const BACKDROP_ID: &str = "E8C28D3C";
+/// Transport id of the Chromecast platform receiver (volume, app launch/stop).
+const PLATFORM_RECEIVER: &str = "receiver-0";
+
+/// Open a connection to the Chromecast platform receiver.
+fn open_receiver<'a>(ip: &str, port: u16) -> Result<CastDevice<'a>, String> {
+    let device = CastDevice::connect_without_host_verification(ip.to_string(), port)
+        .map_err(|e| format!("Cannot connect to Chromecast: {e}"))?;
+    device
+        .connection
+        .connect(PLATFORM_RECEIVER)
+        .map_err(|e| e.to_string())?;
+    Ok(device)
+}
+
 /// Read volume/mute from the Chromecast over a short-lived connection.
 pub fn get_volume(ip: &str, port: u16) -> Result<crate::VolumeInfo, String> {
-    let dev = CastDevice::connect_without_host_verification(ip.to_string(), port).map_err(|e| e.to_string())?;
-    dev.connection.connect("receiver-0").map_err(|e| e.to_string())?;
+    let dev = open_receiver(ip, port)?;
     let st = dev.receiver.get_status().map_err(|e| e.to_string())?;
     Ok(crate::VolumeInfo {
         level: st.volume.level.unwrap_or(1.0),
@@ -37,16 +53,12 @@ pub fn get_volume(ip: &str, port: u16) -> Result<crate::VolumeInfo, String> {
 
 /// Set Chromecast volume (0.0 - 1.0) and mute state.
 pub fn set_volume(ip: &str, port: u16, level: f32, muted: bool) -> Result<(), String> {
-    let dev = CastDevice::connect_without_host_verification(ip.to_string(), port).map_err(|e| e.to_string())?;
-    dev.connection.connect("receiver-0").map_err(|e| e.to_string())?;
+    let dev = open_receiver(ip, port)?;
     dev.receiver
         .set_volume((level.clamp(0.0, 1.0), muted))
         .map_err(|e| e.to_string())?;
     Ok(())
 }
-
-const DEFAULT_RECEIVER_ID: &str = "CC1AD845";
-const BACKDROP_ID: &str = "E8C28D3C";
 
 /// Local IPv4 address that routes to the Chromecast.
 fn local_ip_for(target: &str) -> Result<String, String> {
@@ -61,9 +73,7 @@ fn connect_and_load<'a>(
     req: &CastRequest,
     url: String,
 ) -> Result<(CastDevice<'a>, Option<String>), String> {
-    let device = CastDevice::connect_without_host_verification(req.device_ip.clone(), req.device_port)
-        .map_err(|e| format!("Cannot connect to Chromecast: {e}"))?;
-    device.connection.connect("receiver-0").map_err(|e| e.to_string())?;
+    let device = open_receiver(&req.device_ip, req.device_port)?;
     // Remember what was running so we can bring it back when casting stops.
     let prev_app = device.receiver.get_status().ok().and_then(|s| {
         s.applications
@@ -166,8 +176,7 @@ impl Session {
         self.stop_flag.store(true, Ordering::Relaxed);
         self.server.stop();
         // Stop the receiver app over a fresh connection so we don't wait on the blocked reader.
-        if let Ok(dev) = CastDevice::connect_without_host_verification(self.ip.clone(), self.port) {
-            let _ = dev.connection.connect("receiver-0");
+        if let Ok(dev) = open_receiver(&self.ip, self.port) {
             if let Ok(status) = dev.receiver.get_status() {
                 for app in status.applications {
                     let _ = dev.receiver.stop_app(app.session_id.as_str());

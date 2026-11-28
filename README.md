@@ -194,6 +194,17 @@ Chromecast with Google TV, Nest Hub and other Cast devices that play the Default
 4. The same ffmpeg process also writes a small MJPEG feed that is shown in the app, so the camera or screen is opened only once.
 5. Stopping ends ffmpeg, closes the receiver app and (optionally) relaunches the previous TV app.
 
+## Development
+
+```bash
+cd src-tauri
+cargo fmt --check                         # formatting
+cargo clippy --all-targets -- -D warnings # lints
+cargo test                                # unit tests (ffmpeg argument builders, preview frame parser)
+```
+
+GitHub Actions runs the same checks on Windows, macOS and Linux for every push and pull request (`.github/workflows/ci.yml`).
+
 ## Project structure
 
 ```

@@ -15,7 +15,9 @@ pub struct CastTarget {
 
 pub fn discover(timeout_ms: u64) -> Result<Vec<CastTarget>, String> {
     let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
-    let rx = daemon.browse("_googlecast._tcp.local.").map_err(|e| e.to_string())?;
+    let rx = daemon
+        .browse("_googlecast._tcp.local.")
+        .map_err(|e| e.to_string())?;
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut found: Vec<CastTarget> = Vec::new();
 
@@ -32,7 +34,11 @@ pub fn discover(timeout_ms: u64) -> Result<Vec<CastTarget>, String> {
                 let id = prop("id");
                 let name = {
                     let n = prop("fn");
-                    if n.is_empty() { info.get_fullname().to_string() } else { n }
+                    if n.is_empty() {
+                        info.get_fullname().to_string()
+                    } else {
+                        n
+                    }
                 };
                 if found.iter().any(|f| f.id == id && !id.is_empty()) {
                     continue;
