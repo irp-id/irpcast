@@ -72,7 +72,7 @@ Open a **new** terminal afterwards and check it works: `ffmpeg -version`.
 ## Build and run
 
 ```bash
-git clone https://github.com/<your-username>/irpcast.git
+git clone https://github.com/irp-id/irpcast.git
 cd irpcast
 npm install
 
