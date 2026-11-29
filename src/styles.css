@@ -109,3 +109,8 @@ body.bg-live select, body.bg-live input[type="text"], body.bg-live .ghost { back
 body.bg-live select option { background: #1a1d24; color: #f3f4f6; }
 body.bg-live dialog { background: #171a21; }
 body.bg-live .dlg-head { background: #171a21; }
+
+/* "On the TV" panel */
+.np-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#npBody { display: grid; gap: 4px; word-break: break-word; }
+.np-label { color: var(--muted); }

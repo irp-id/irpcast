@@ -5,6 +5,7 @@ import { onCastStatus, toggleCast } from "./js/cast.js";
 import { loadVolume, scan, sendVolume, updateDeviceInfo } from "./js/devices.js";
 import { els, tabs } from "./js/dom.js";
 import { isFullscreen, setFullscreen, toggleFullscreen } from "./js/fullscreen.js";
+import { checkNowPlaying, copyLink } from "./js/nowplaying.js";
 import { clearPreview, refreshBackdrop, showFrame } from "./js/preview.js";
 import { DEFAULTS, applySettingsToUi, readSettingsFromUi, resetSettings } from "./js/settings.js";
 import { loadCameras, loadEncoders, loadWindows, setKind } from "./js/sources.js";
@@ -15,6 +16,8 @@ const isTyping = (e) => /^(SELECT|INPUT|TEXTAREA)$/.test(e.target.tagName);
 
 function bindEvents() {
   els.toggle.addEventListener("click", toggleCast);
+  els.npCheck.addEventListener("click", checkNowPlaying);
+  els.npCopy.addEventListener("click", copyLink);
   els.scan.addEventListener("click", scan);
   els.refreshWindows.addEventListener("click", loadWindows);
   els.device.addEventListener("change", () => {

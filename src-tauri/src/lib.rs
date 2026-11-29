@@ -2,6 +2,7 @@ mod camera;
 mod cast;
 mod discovery;
 mod error;
+mod nowplaying;
 mod stream;
 
 pub use error::{Error, Result};
@@ -146,6 +147,11 @@ async fn get_volume(ip: String, port: u16) -> Result<VolumeInfo> {
 }
 
 #[tauri::command]
+async fn now_playing(ip: String, port: u16) -> Result<nowplaying::NowPlaying> {
+    blocking(move || nowplaying::now_playing(&ip, port)).await
+}
+
+#[tauri::command]
 async fn set_volume(ip: String, port: u16, level: f32, muted: bool) -> Result<()> {
     blocking(move || cast::set_volume(&ip, port, level, muted)).await
 }
@@ -196,6 +202,7 @@ pub fn run() {
             discover_devices,
             get_volume,
             set_volume,
+            now_playing,
             start_cast,
             stop_cast
         ])

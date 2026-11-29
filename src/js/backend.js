@@ -10,6 +10,7 @@ export const listEncoders = () => invoke("list_encoders");
 export const discoverDevices = () => invoke("discover_devices");
 export const getVolume = (ip, port) => invoke("get_volume", { ip, port });
 export const setVolume = (ip, port, level, muted) => invoke("set_volume", { ip, port, level, muted });
+export const nowPlaying = (ip, port) => invoke("now_playing", { ip, port });
 export const startCast = (req) => invoke("start_cast", { req });
 export const stopCast = () => invoke("stop_cast");
 

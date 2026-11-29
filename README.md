@@ -28,6 +28,7 @@ Built with [Tauri](https://tauri.app) (Rust backend + small HTML/JS UI), [ffmpeg
 - Live in-app preview, optional full-window camera background, and full screen mode
 - Low-latency H.264/AAC encoding, with optional GPU encoders (NVENC, Quick Sync, AMF) and H.264 passthrough for streams
 - TV volume and mute, and the cast stops automatically when you close the app
+- "On the TV" panel: shows which app and media the Chromecast is playing, with a copy-link button
 - Remembers your last device and settings
 - Resizable, responsive window
 
@@ -104,6 +105,10 @@ Notes:
 5. Press **Start casting**. The first time, allow IRPcast through **Windows Firewall** on private networks, because the Chromecast connects back to your PC to fetch the video.
 6. The TV starts after about 2 seconds. Your own preview is shown in the app and (optionally) behind the whole window.
 7. Press **Stop casting** to end. The TV returns to its home screen, or to the app that was running before (if enabled in Settings).
+
+### What is the TV playing?
+
+Press **Check** in the **On the TV** panel to ask the selected Chromecast. You always get the running app. Many apps also share the title and a media id or link (YouTube gives the video id, shown as a normal link). Apps that protect their content, such as Netflix, usually share little or nothing, and the panel says so.
 
 ### Shortcuts
 

@@ -6,6 +6,7 @@ const IDS = [
   "openSettings", "settings", "encoder", "preset", "gop", "passthrough", "lowLatencyInput", "steadyBitrate",
   "mirror", "drawMouse", "audioKbps", "micGain", "previewOn", "bgMode", "bgImg",
   "volume", "muted", "volLabel", "gainLabel", "deviceInfo", "resetSettings",
+  "npCheck", "npBody", "npCopy",
 ];
 
 export const els = Object.fromEntries(IDS.map((id) => [id, document.getElementById(id)]));

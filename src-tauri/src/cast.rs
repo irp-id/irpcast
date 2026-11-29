@@ -29,7 +29,7 @@ const CAST_PORT: u16 = 8009;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Open a connection to the Chromecast platform receiver.
-fn open_receiver<'a>(ip: &str, port: u16) -> Result<CastDevice<'a>> {
+pub(crate) fn open_receiver<'a>(ip: &str, port: u16) -> Result<CastDevice<'a>> {
     let device = CastDevice::connect_without_host_verification(ip.to_string(), port)
         .map_err(Error::Connect)?;
     device.connection.connect(PLATFORM_RECEIVER)?;
